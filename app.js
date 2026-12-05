@@ -307,22 +307,24 @@ async function init() {
     }
   } else if (mode === 'local') { Backend.useLocal(); onLocal(); }
 
-  // folder
+  // folder: always ask on every visit. A remembered folder is never used
+  // silently, because it can be stale (drive unplugged, folder moved, or
+  // Chrome dropped the permission); the user confirms it with one click.
   const handle = await idb.get('dir');
   if (handle) {
-    let perm = 'prompt';
-    try { perm = await handle.queryPermission({ mode: 'read' }); } catch { }
-    if (perm === 'granted') { try { await useFolderHandle(handle); } catch (e) { console.error(e); } }
-    else {
-      const b = $('#folderReopen'); b.textContent = `Reopen “${handle.name}”`; b.classList.remove('hidden');
-      b.onclick = async () => {
-        try {
-          if (await handle.requestPermission({ mode: 'read' }) === 'granted') { await useFolderHandle(handle); maybeStart(); }
-        } catch (e) { toast('Could not open folder: ' + e.message, 4000); }
-      };
-    }
+    const b = $('#folderReopen'); b.textContent = `Reopen “${handle.name}”`; b.classList.remove('hidden');
+    b.onclick = async () => {
+      try {
+        if (await handle.requestPermission({ mode: 'read' }) !== 'granted') return;
+        await useFolderHandle(handle);
+      } catch (e) {
+        S.videos = [];
+        $('#folderStatus').innerHTML = `<span class="err-text">“${esc(handle.name)}” is not reachable (${esc(e.message)}). Click Choose folder… to pick it again.</span>`;
+        updateSetupDone();
+      }
+    };
   }
-  if (!maybeStart()) openSetup();
+  openSetup();
 }
 function setSheetEmbedded(on) {
   $('#sheetSection').classList.toggle('embedded', on);
@@ -377,7 +379,12 @@ async function openVideo(id) {
   if (S.playing) pause();
   const v = S.videos.find(x => x.id === id); if (!v) return;
   let file;
-  try { file = await v.getFile(); } catch (e) { toast('Could not read ' + v.name + ': ' + e.message, 5000); return; }
+  try { file = await v.getFile(); } catch (e) {
+    // the folder is no longer connected: ask for it again
+    toast('Could not read ' + v.name + ': ' + e.message + '. Choose the video folder again.', 6000);
+    $('#folderStatus').innerHTML = '<span class="err-text">folder not connected, choose it again</span>';
+    S.videos = []; updateSetupDone(); openSetup(); return;
+  }
   let meta = null;
   try { meta = await readMp4Meta(file); } catch (e) { console.warn('mp4 parse failed', e); }
   if (S.objectUrl) URL.revokeObjectURL(S.objectUrl);

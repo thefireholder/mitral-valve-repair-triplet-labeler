@@ -54,7 +54,10 @@ The site, and therefore the model file, is public. Videos and labels are not par
    3. The YOLO model (55 MB) downloads once and is cached for later visits.
 3. Click **Start labeling**.
 
-On later visits, Chrome remembers the folder. If it asks again, click **Reopen "full_raw_data"** in Setup.
+Setup opens on **every** visit and asks for the video folder, even if Chrome still remembers it, because a remembered
+folder can silently stop working (drive unplugged, folder moved, permission dropped). Click **Reopen "full_raw_data"**
+to use the remembered folder (Chrome may ask to allow access), or **Choose folder…** to pick it again, then **Start labeling**.
+If the folder disconnects while you are labeling, Setup opens again so you can reconnect it.
 New patient folders show up the next time the folder is opened.
 
 ## Labeling
