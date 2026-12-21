@@ -98,6 +98,12 @@ from each MP4's header (e.g. 30000/1001 fps, 17970 frames).
 
 Avoid editing a video's tab by hand while that video is open in the app. The app rewrites the tab on each save.
 
+## Updating the app
+
+When you change `app.js`, `style.css` or `config.js`, raise the `?v=` number on all three in `index.html` before pushing
+(`?v=2` → `?v=3`). Otherwise browsers can combine the new page with an old cached script. After pushing, wait a minute or
+two and reload; if the old version still shows, hard-reload with **⌘/Ctrl+Shift+R**.
+
 ## Updating the model
 
 After retraining, regenerate the browser model and commit `model/`:
