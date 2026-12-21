@@ -1,4 +1,9 @@
 {
+  "arm": [
+    "A",
+    "B",
+    "C"
+  ],
   "tool": [
     "forceps",
     "long tip forceps",

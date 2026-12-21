@@ -35,6 +35,10 @@ To lock it down later, change `SECRET` in both `Code.gs` (then deploy a new vers
 If you later change `Code.gs`, publish the change with **Deploy → Manage deployments → ✏️ → Version: New version → Deploy**.
 This keeps the same URL.
 
+**Updating from a version without arms:** deploy the new `Code.gs` this way *before* pushing the app. The `arm` column is added
+to `_vocab` on the next connection, and to each video's tab the next time that video is saved. Existing segments keep a blank arm.
+If the script is still the old one, the app says so and keeps the arms in the browser until it is updated.
+
 ### 2. Publish the app on GitHub Pages
 1. Create a GitHub repository (e.g. `triplet-labeler`) and add the **contents of this folder** at the top level of the repo
    (`index.html` must be at the root). `model/yolo-seg.onnx` is about 55 MB. GitHub shows a "large file" warning above 50 MB,
@@ -65,6 +69,11 @@ New patient folders show up the next time the folder is opened.
 The workflow and shortcuts are the same as the local version (press **?** in the app):
 
 - **I / O** set the IN/OUT bars, or drag them on the timeline.
+- Choose the **Arm** (A, B, C, or **+ add…**) in the dropdown next to "New segment", or press **A** to switch.
+  It stays on the same arm for the next segments until you change it. **none** leaves the arm blank in the sheet.
+- The timeline has one row per arm, with segments that have no arm in the last row. To check labels, watch one arm in the
+  video and follow its row. If segments of the same arm overlap in time, they stack inside that arm's row.
+- **N** jumps to the next unlabeled gap of the current arm.
 - Pick tool → action → target with the number keys, then **Save segment** / **Enter**. IN/OUT then move to the next segment.
 - Click a segment to edit it. **Delete** (⌫) removes it and **⌘Z** undoes.
 - **P** play/pause · **←/→** step · **[ / ]** step size · **, / .** one frame · **Space** YOLO overlay.
@@ -80,8 +89,8 @@ Sheet layout:
 | Tab | Content |
 |---|---|
 | `_videos` | One row per video: number of segments, % of frames labeled, fps, frame count, last update |
-| `_vocab` | Tool / action / target lists. Edit them here; the app picks up changes on reload. **+ add** in the app appends here. |
-| `Y_pt_1 » Ch2_002_CH001_V` (one per video) | `segment_id, tool, action, target, start_frame, end_frame, n_frames, start_time, end_time, start_sec, end_sec, note, created, updated` |
+| `_vocab` | Arm / tool / action / target lists. Edit them here; the app picks up changes on reload. **+ add** in the app appends here. |
+| `Y_pt_1 » Ch2_002_CH001_V` (one per video) | `segment_id, arm, tool, action, target, start_frame, end_frame, n_frames, start_time, end_time, start_sec, end_sec, note, created, updated` |
 
 Frame numbers are the source of truth: they are 0-indexed, `start_frame` and `end_frame` are inclusive,
 `start_sec = start_frame / fps`, and `end_sec = (end_frame + 1) / fps`. The exact frame rate and frame count are read

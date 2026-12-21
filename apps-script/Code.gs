@@ -17,19 +17,20 @@
  *
  * Sheet layout
  *   _videos : one row per video (progress overview)
- *   _vocab  : the tool / action / target lists (edit freely; one value per cell)
+ *   _vocab  : the arm / tool / action / target lists (edit freely; one value per cell)
  *   <video> : one tab per video, one row per labeled segment
  */
 const SECRET = 'p983n4fppy3ngwnhlieghc3p48u9cmyw348ywpm34tw34h'; // must match config.js
 
 const DEFAULT_VOCAB = {
+  arm: ['A', 'B', 'C'],
   tool: ['forceps', 'long tip forceps', 'scissors', 'needle driver', 'robotic retractor', 'electrocautery'],
   action: ['grasp', 'retract', 'suture', 'dissect', 'mobilize', 'clamp'],
   target: ['aorta', 'pericardium', 'right atrium', 'lung', 'diaphragm', 'coronary cusp'],
 };
-const SEG_HEADERS = ['segment_id', 'tool', 'action', 'target', 'start_frame', 'end_frame', 'n_frames',
+const SEG_HEADERS = ['segment_id', 'arm', 'tool', 'action', 'target', 'start_frame', 'end_frame', 'n_frames',
   'start_time', 'end_time', 'start_sec', 'end_sec', 'note', 'created', 'updated'];
-const TEXT_COLS = ['segment_id', 'tool', 'action', 'target', 'start_time', 'end_time', 'note', 'created', 'updated'];
+const TEXT_COLS = ['segment_id', 'arm', 'tool', 'action', 'target', 'start_time', 'end_time', 'note', 'created', 'updated'];
 const INDEX_HEADERS = ['video', 'tab', 'n_segments', 'labeled_frames', 'labeled_pct', 'n_frames', 'fps',
   'fps_rational', 'duration_sec', 'width', 'height', 'updated'];
 const INDEX = '_videos', VOCAB = '_vocab';
@@ -119,7 +120,7 @@ function loadVideo_(video) {
   const num = function (v) { return v === '' || v === null ? null : Number(v); };
   const segs = t.rows.filter(function (r) { return r[col.start_frame] !== '' && r[col.start_frame] !== undefined; }).map(function (r) {
     return {
-      id: String(r[col.segment_id] || ''), tool: String(r[col.tool] || ''), action: String(r[col.action] || ''),
+      id: String(r[col.segment_id] || ''), arm: String(r[col.arm] || ''), tool: String(r[col.tool] || ''), action: String(r[col.action] || ''),
       target: String(r[col.target] || ''), start_frame: num(r[col.start_frame]), end_frame: num(r[col.end_frame]),
       note: String(r[col.note] || ''), created: String(r[col.created] || ''), updated: String(r[col.updated] || ''),
     };
@@ -132,6 +133,8 @@ function saveVideo_(video, meta, segments) {
   const tab = idx.values ? String(idx.values[1]) : tabName_(video);
   const sh = sheet_(tab, SEG_HEADERS);
   // rewrite the whole tab (simple and safe for a single labeler)
+  // a tab from before a column was added: drop the old per-column number formats, which no longer line up
+  if (readTable_(sh).headers.join() !== SEG_HEADERS.join()) sh.clearFormats();
   sh.clearContents();
   const rows = [SEG_HEADERS].concat(segments.map(function (s) {
     return SEG_HEADERS.map(function (h) { return h === 'segment_id' ? s.id : (s[h] === undefined || s[h] === null ? '' : s[h]); });
@@ -168,9 +171,15 @@ function getVocab_() {
     for (let i = 0; i < n; i++) rows.push([DEFAULT_VOCAB.tool[i] || '', DEFAULT_VOCAB.action[i] || '', DEFAULT_VOCAB.target[i] || '']);
     sh.getRange(2, 1, n, 3).setValues(rows);
   }
-  const t = readTable_(sh);
-  const out = { tool: [], action: [], target: [] };
-  ['tool', 'action', 'target'].forEach(function (k) {
+  let t = readTable_(sh);
+  if (t.headers.indexOf('arm') < 0) { // new sheet, or one from before arms existed
+    const rows = [['arm']].concat(DEFAULT_VOCAB.arm.map(function (a) { return [a]; }));
+    sh.getRange(1, t.headers.length + 1, rows.length, 1).setNumberFormat('@').setValues(rows);
+    sh.getRange(1, t.headers.length + 1).setFontWeight('bold');
+    t = readTable_(sh);
+  }
+  const out = { arm: [], tool: [], action: [], target: [] };
+  ['arm', 'tool', 'action', 'target'].forEach(function (k) {
     const c = t.headers.indexOf(k);
     if (c < 0) return;
     t.rows.forEach(function (r) { const v = String(r[c]).trim(); if (v && out[k].indexOf(v) < 0) out[k].push(v); });

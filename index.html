@@ -25,7 +25,7 @@
 <main id="main">
   <aside id="left">
     <div class="panel-h"><b>Segments</b><span id="segStats" class="muted"></span></div>
-    <input id="filter" type="text" placeholder="Filter by tool / action / target / note" autocomplete="off">
+    <input id="filter" type="text" placeholder="Filter by arm / tool / action / target / note" autocomplete="off">
     <ol id="segList"></ol>
     <div id="listEmpty" class="muted small">No segments yet. Set IN/OUT (I / O) and pick a triplet.</div>
   </aside>
@@ -57,7 +57,7 @@
 
   <aside id="right">
     <div class="panel" id="labelPanel">
-      <div class="panel-h"><b id="modeTitle">New segment</b><span id="draftInfo" class="mono muted"></span></div>
+      <div class="panel-h"><label id="armCtl" title="Which robot arm this segment belongs to (A = next arm)">Arm <select id="armSelect"></select></label><b id="modeTitle">New segment</b><span id="draftInfo" class="mono muted"></span></div>
       <div id="picker">
         <div class="pcol" id="col-tool"><h4>Tool</h4><div class="opts"></div></div>
         <div class="pcol" id="col-action"><h4>Action</h4><div class="opts"></div></div>
@@ -103,7 +103,7 @@
     <span class="muted small">drag <span class="in-c">IN</span>/<span class="out-c">OUT</span> bars · click to scrub · click a segment to edit · scroll to pan · Ctrl/⌘+scroll or pinch to zoom</span>
   </div>
   <canvas id="overview"></canvas>
-  <canvas id="tl"></canvas>
+  <div id="tlBody"><div id="tlRows"></div><canvas id="tl"></canvas></div>
 </footer>
 
 <div id="help" class="modal hidden">
@@ -129,12 +129,13 @@
         <tr><th colspan="2">Labeling</th></tr>
         <tr><td><kbd>I</kbd> / <kbd>O</kbd></td><td>set IN / OUT at the playhead</td></tr>
         <tr><td><kbd>Shift</kbd>+<kbd>I</kbd> / <kbd>O</kbd></td><td>jump to IN / OUT</td></tr>
+        <tr><td><kbd>A</kbd></td><td>switch arm (A → B → C → … → none)</td></tr>
         <tr><td><kbd>1</kbd>…<kbd>9</kbd>, <kbd>0</kbd></td><td>pick an option in the active column (tool → action → target)</td></tr>
         <tr><td><kbd>Tab</kbd></td><td>switch column</td></tr>
         <tr><td><kbd>Delete</kbd> / <kbd>⌫</kbd></td><td>delete the selected segment (with no segment selected, ⌫ clears the last pick)</td></tr>
         <tr><td><kbd>Enter</kbd></td><td>save segment / finish editing</td></tr>
-        <tr><td><kbd>R</kbd></td><td>fill in the previous triplet</td></tr>
-        <tr><td><kbd>N</kbd></td><td>move IN/OUT to the next unlabeled gap</td></tr>
+        <tr><td><kbd>R</kbd></td><td>fill in the previous triplet (keeps the arm)</td></tr>
+        <tr><td><kbd>N</kbd></td><td>move IN/OUT to the next unlabeled gap of the current arm</td></tr>
         <tr><td><kbd>Esc</kbd></td><td>stop editing / clear picks</td></tr>
                 <tr><td><kbd>⌘/Ctrl</kbd>+<kbd>Z</kbd>, <kbd>⌘/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>undo / redo</td></tr>
         <tr><td><kbd>?</kbd></td><td>this help</td></tr>

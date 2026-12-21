@@ -27,6 +27,7 @@ const STEPS = [
 ];
 const SPEEDS = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 8];
 const COLS = ['tool', 'action', 'target'];
+const DEFAULT_ARMS = ['A', 'B', 'C'];
 const TL = { RULER: 20, TH: 60, GAP: 6, LANE: 18, LGAP: 3 };
 const MIN_FPP = 1 / 24; // max zoom: 24 px per frame
 const VIDEO_EXTS = ['.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi'];
@@ -39,11 +40,11 @@ const settings = Object.assign(
 const saveSettings = () => store.set('tl.settings', settings);
 
 const S = {
-  vocab: { tool: [], action: [], target: [] }, model: { status: 'loading', classes: {}, device: '' },
+  vocab: { arm: [...DEFAULT_ARMS], tool: [], action: [], target: [] }, model: { status: 'loading', classes: {}, device: '' },
   videos: [], video: null, fps: 30, N: 1, frame: 0, playing: false, objectUrl: null,
   draft: { start: 0, end: 0 }, editId: null, stash: null,
-  pick: { tool: null, action: null, target: null }, col: 0, note: '',
-  segments: [], layout: { lane: new Map(), n: 2 }, undo: [], redo: [], last: store.get('tl.last', null), loop: false,
+  pick: { arm: '', tool: null, action: null, target: null }, col: 0, note: '',
+  segments: [], layout: { lane: new Map(), rows: [], n: 2 }, undo: [], redo: [], last: store.get('tl.last', null), loop: false,
   seekTarget: 0, seekIssued: null, seekBusy: false, seekAt: 0,
   segCache: new Map(), segPending: new Set(), segShow: false, segErr: null, dwell: null,
   view: { start: 0, fpp: 1 }, thumbs: null, sprite: null, thumbStatus: '', thumbJob: null,
@@ -111,6 +112,7 @@ const idb = {
 /* ------------------------------------------------------------------ backend: Google Sheet or this browser */
 const Backend = {
   mode: null, // 'sheet' | 'local'
+  armOk: true, // false when the deployed Apps Script is older than the arm column and would drop it
   cfg: CONFIG.sheetUrl && CONFIG.secret ? { url: CONFIG.sheetUrl, secret: CONFIG.secret } : store.get('tl.sheet', null), // {url, secret}
   async call(action, body = {}) {
     let r;
@@ -288,7 +290,7 @@ async function init() {
   bindUI();
   applySettingsUI();
   Yolo.init();
-  try { S.vocab = store.get('tl.vocab', null) || await (await fetch('labels.json')).json(); } catch { S.vocab = { tool: [], action: [], target: [] }; }
+  try { setVocab(store.get('tl.vocab', null) || await (await fetch('labels.json')).json()); } catch { setVocab({}); }
   renderPicker();
   if (Backend.cfg) { $('#sheetUrl').value = Backend.cfg.url; $('#sheetSecret').value = Backend.cfg.secret; }
   else if (CONFIG.secret) $('#sheetSecret').value = CONFIG.secret;
@@ -331,10 +333,17 @@ function setSheetEmbedded(on) {
   $('#stepFolder').textContent = on ? '1' : '2';
   $('#stepModel').textContent = on ? '2' : '3';
 }
+/** Older sheets, scripts and browser copies have no arm list: fall back to the default one. */
+function setVocab(v) {
+  S.vocab = { tool: [], action: [], target: [], ...v, arm: v.arm && v.arm.length ? v.arm : [...DEFAULT_ARMS] };
+  updateLayout();
+}
 function onConnected(j) {
-  S.vocab = j.vocab;
+  setVocab(j.vocab);
+  Backend.armOk = Array.isArray(j.vocab.arm);
   S.sheetIndex = {}; for (const v of j.videos || []) S.sheetIndex[v.video] = v;
-  $('#sheetStatus').innerHTML = `<span class="ok-text">✓ connected to “${esc(j.title)}”</span>`;
+  $('#sheetStatus').innerHTML = `<span class="ok-text">✓ connected to “${esc(j.title)}”</span>`
+    + (Backend.armOk ? '' : '<br><span class="err-text">The Apps Script is an older version and cannot store arms. Paste in the new Code.gs and deploy a new version (see README).</span>');
   setSaveStatus('saved');
   renderPicker(); buildVideoSelect(); updateSetupDone();
 }
@@ -420,7 +429,7 @@ async function openVideo(id) {
     toast(`Restored ${segs.length} segments with changes that hadn't reached the sheet yet`, 5000);
   }
   S.segments = segs.map(s => ({
-    id: s.id || newId(), start_frame: +s.start_frame, end_frame: +s.end_frame, tool: s.tool, action: s.action,
+    id: s.id || newId(), arm: s.arm || '', start_frame: +s.start_frame, end_frame: +s.end_frame, tool: s.tool, action: s.action,
     target: s.target, note: s.note || '', created: s.created || nowIso(), updated: s.updated || nowIso(),
   }));
   S.undo = []; S.redo = []; S.editId = null; S.stash = null;
@@ -431,6 +440,7 @@ async function openVideo(id) {
   S.draft = st && st.draft ? st.draft : { start: ns, end: Math.min(S.N - 1, ns + defLenFrames() - 1) };
   S.frame = clamp(st && st.frame != null ? st.frame : S.draft.start, 0, S.N - 1);
   resetPick();
+  S.pick.arm = (st && st.arm) || '';
   segmentsChanged(false);
   if (pending && !S.syncBlocked) scheduleSave();
   video.playbackRate = SPEEDS[settings.speedIdx];
@@ -443,7 +453,9 @@ async function openVideo(id) {
 }
 
 function persistVideoState() {
-  if (S.video) store.set('tl.state.' + S.video.id, { frame: S.frame, draft: S.editId && S.stash ? S.stash.draft : S.draft });
+  if (S.video) store.set('tl.state.' + S.video.id, {
+    frame: S.frame, draft: S.editId && S.stash ? S.stash.draft : S.draft, arm: (S.editId && S.stash ? S.stash.pick : S.pick).arm,
+  });
 }
 
 /* thumbnails: seek a hidden <video> through the file and draw small frames into a sprite canvas */
@@ -625,7 +637,8 @@ function drawOverlay() {
 }
 
 /* ------------------------------------------------------------------ labeling */
-function resetPick() { S.pick = { tool: null, action: null, target: null }; S.col = 0; S.note = ''; $('#note').value = ''; }
+// the arm is kept, so the next segment starts on the same arm
+function resetPick() { S.pick = { arm: S.pick.arm, tool: null, action: null, target: null }; S.col = 0; S.note = ''; $('#note').value = ''; }
 const firstMissing = () => COLS.findIndex(c => !S.pick[c]);
 
 function choose(c, val) {
@@ -642,6 +655,34 @@ function choose(c, val) {
   }
   renderPicker();
 }
+function setArm(arm) {
+  S.pick.arm = arm;
+  if (S.editId) updateEditing({ arm });
+  renderPicker(); requestRender();
+}
+function cycleArm() {
+  const arms = [...S.vocab.arm, ''];
+  setArm(arms[(arms.indexOf(S.pick.arm) + 1) % arms.length]);
+  toast(S.pick.arm ? 'Arm ' + S.pick.arm : 'No arm', 900);
+}
+async function addArm() {
+  const editId = S.editId;
+  let val = (prompt('New arm ID (for example D):') || '').trim();
+  if (val.length === 1) val = val.toUpperCase();
+  if (val) {
+    const known = S.vocab.arm.find(a => a.toLowerCase() === val.toLowerCase());
+    try {
+      if (known) val = known; else setVocab(await Backend.addVocab('arm', val));
+      if (S.editId === editId) setArm(val);
+    } catch (err) {
+      toast(Backend.armOk ? 'Could not add: ' + err.message : 'Update the Apps Script before adding arms (see README)', 5000);
+    }
+  }
+  renderPicker();
+}
+const armText = s => (s.arm ? `Arm ${s.arm}: ` : '');
+/** Segments that compete for the same time as `arm`: its own, or every segment when no arm is chosen. */
+const armSegs = arm => (arm ? S.segments.filter(s => s.arm === arm) : S.segments);
 function chooseIdx(i) {
   const vals = S.vocab[COLS[S.col]] || [];
   if (i < vals.length) choose(S.col, vals[i]);
@@ -656,19 +697,19 @@ function backspacePick() {
 
 function commit() {
   if (S.editId) { finishEdit(); return; }
-  const { tool, action, target } = S.pick;
+  const { arm, tool, action, target } = S.pick;
   if (!tool || !action || !target) { S.col = Math.max(0, firstMissing()); renderPicker(); toast('Pick tool, action and target first'); return; }
   let { start, end } = S.draft; if (end < start) [start, end] = [end, start];
   pushUndo();
   const t = nowIso();
-  S.segments.push({ id: newId(), start_frame: start, end_frame: end, tool, action, target, note: S.note.trim(), created: t, updated: t });
+  S.segments.push({ id: newId(), arm, start_frame: start, end_frame: end, tool, action, target, note: S.note.trim(), created: t, updated: t });
   S.last = { tool, action, target }; store.set('tl.last', S.last);
   segmentsChanged();
-  toast(`Saved: ${tool} · ${action} · ${target}  (${fTime(start)}–${fEnd(end)})`);
+  toast(`Saved: ${armText(S.pick)}${tool} · ${action} · ${target}  (${fTime(start)}–${fEnd(end)})`);
   // advance IN/OUT to the next segment
   const ns = Math.min(end + 1, S.N - 1);
   let ne = Math.min(S.N - 1, ns + defLenFrames() - 1);
-  const nextSeg = S.segments.filter(s => s.start_frame > ns).sort((a, b) => a.start_frame - b.start_frame)[0];
+  const nextSeg = armSegs(arm).filter(s => s.start_frame > ns).sort((a, b) => a.start_frame - b.start_frame)[0];
   if (nextSeg) ne = Math.max(ns, Math.min(ne, nextSeg.start_frame - 1));
   S.draft = { start: ns, end: ne };
   resetPick();
@@ -678,8 +719,8 @@ function commit() {
 }
 function repeatLast() {
   if (!S.last) { toast('No previous triplet yet'); return; }
-  if (S.editId) { updateEditing({ ...S.last }); S.pick = { ...S.last }; renderPicker(); return; }
-  S.pick = { ...S.last }; S.col = 2; renderPicker();
+  if (S.editId) { updateEditing({ ...S.last }); Object.assign(S.pick, S.last); renderPicker(); return; }
+  Object.assign(S.pick, S.last); S.col = 2; renderPicker();
   toast('Filled with the last triplet. Press Save segment / Enter to save');
 }
 
@@ -688,7 +729,7 @@ function editSegment(id) {
   if (!S.editId) S.stash = { draft: { ...S.draft }, pick: { ...S.pick }, note: S.note, col: S.col };
   S.editId = id;
   S.draft = { start: s.start_frame, end: s.end_frame };
-  S.pick = { tool: s.tool, action: s.action, target: s.target };
+  S.pick = { arm: s.arm || '', tool: s.tool, action: s.action, target: s.target };
   S.note = s.note || ''; $('#note').value = S.note; S.col = 0;
   if (S.playing) pause();
   seekFrame(s.start_frame, { reveal: false });
@@ -721,7 +762,7 @@ function deleteSegment(id) {
   S.segments = S.segments.filter(x => x.id !== id);
   if (S.editId === id) { S.editId = null; finishEditRestore(); }
   segmentsChanged(); renderAll();
-  toast(`Deleted ${s.tool} · ${s.action} · ${s.target} (⌘/Ctrl+Z to undo)`);
+  toast(`Deleted ${armText(s)}${s.tool} · ${s.action} · ${s.target} (⌘/Ctrl+Z to undo)`);
 }
 
 function setIn() {
@@ -741,7 +782,9 @@ function afterDraftChange() {
   requestRender();
 }
 function nextGap() {
-  const iv = S.segments.map(s => [s.start_frame, s.end_frame]).sort((a, b) => a[0] - b[0]);
+  if (S.editId) finishEdit();
+  const arm = S.pick.arm, who = arm ? ` for arm ${arm}` : '';
+  const iv = armSegs(arm).map(s => [s.start_frame, s.end_frame]).sort((a, b) => a[0] - b[0]);
   const covered = f => iv.find(([a, b]) => f >= a && f <= b);
   let f = 0, guard = 0;
   for (const startAt of [S.frame, 0]) { // search from the playhead; wrap around once
@@ -749,13 +792,12 @@ function nextGap() {
     while (f < S.N && guard++ < 100000) { const c = covered(f); if (!c) break; f = c[1] + 1; }
     if (f < S.N) break;
   }
-  if (f >= S.N) { toast('No unlabeled frames left 🎉'); return; }
+  if (f >= S.N) { toast(`No unlabeled frames left${who} 🎉`); return; }
   const nxt = iv.find(([a]) => a > f);
   const gapEnd = nxt ? nxt[0] - 1 : S.N - 1;
-  if (S.editId) finishEdit();
   S.draft = { start: f, end: Math.min(gapEnd, f + defLenFrames() - 1) };
   seekFrame(f);
-  toast(`Unlabeled gap ${fTime(f)} – ${fEnd(gapEnd)} (${gapEnd - f + 1} frames)`);
+  toast(`Unlabeled gap${who} ${fTime(f)} – ${fEnd(gapEnd)} (${gapEnd - f + 1} frames)`);
 }
 function jumpBoundary(dir) {
   const b = new Set([0, S.N - 1, S.draft.start, S.draft.end + 1]);
@@ -789,21 +831,40 @@ function afterHistory() {
   if (S.editId) {
     const s = segById(S.editId);
     if (!s) { S.editId = null; finishEditRestore(); }
-    else { S.draft = { start: s.start_frame, end: s.end_frame }; S.pick = { tool: s.tool, action: s.action, target: s.target }; }
+    else { S.draft = { start: s.start_frame, end: s.end_frame }; S.pick = { arm: s.arm || '', tool: s.tool, action: s.action, target: s.target }; }
   }
   segmentsChanged(); renderAll();
 }
 
 /* ------------------------------------------------------------------ saving */
-function segmentsChanged(save = true) {
-  const segs = sortedSegs();
-  const ends = [], lane = new Map();
-  for (const s of segs) {
-    let i = ends.findIndex(e => e < s.start_frame);
-    if (i < 0) { i = ends.length; ends.push(0); }
-    ends[i] = s.end_frame; lane.set(s.id, i);
+/** Timeline rows: one per arm, "no arm" last. Overlapping segments of one arm stack inside its row. */
+function updateLayout() {
+  const segs = sortedSegs(), lane = new Map(), rows = [];
+  const extra = [...new Set(segs.map(s => s.arm))].filter(a => a && !S.vocab.arm.includes(a)).sort();
+  let n = 0;
+  for (const arm of [...S.vocab.arm, ...extra, '']) {
+    const ends = [];
+    for (const s of segs) {
+      if ((s.arm || '') !== arm) continue;
+      let i = ends.findIndex(e => e < s.start_frame);
+      if (i < 0) { i = ends.length; ends.push(0); }
+      ends[i] = s.end_frame; lane.set(s.id, n + i);
+    }
+    const size = Math.max(1, ends.length);
+    rows.push({ arm, start: n, n: size }); n += size;
   }
-  S.layout = { lane, n: Math.max(2, ends.length) };
+  S.layout = { lane, rows, n };
+  renderRowLabels();
+  requestRender();
+}
+function renderRowLabels() {
+  const h = TL.LANE + TL.LGAP;
+  $('#tlRows').style.paddingTop = TL.RULER + TL.TH + TL.GAP + 'px';
+  $('#tlRows').innerHTML = S.layout.rows.map(r =>
+    `<div class="${r.arm === S.pick.arm ? 'on' : ''}" style="height:${r.n * h}px" title="${r.arm ? 'Arm ' + esc(r.arm) : 'Segments with no arm'}">${r.arm ? 'Arm ' + esc(r.arm) : 'No arm'}</div>`).join('');
+}
+function segmentsChanged(save = true) {
+  updateLayout();
   renderList();
   requestRender();
   if (save) {
@@ -825,7 +886,7 @@ function coverage(segs = S.segments) {
 function segRecords(segs, fps) {
   const ft = f => fmtTime(f / fps);
   return [...segs].sort((a, b) => a.start_frame - b.start_frame || a.end_frame - b.end_frame).map(s => ({
-    id: s.id, tool: s.tool, action: s.action, target: s.target,
+    id: s.id, arm: s.arm || '', tool: s.tool, action: s.action, target: s.target,
     start_frame: s.start_frame, end_frame: s.end_frame, n_frames: s.end_frame - s.start_frame + 1,
     start_time: ft(s.start_frame), end_time: ft(s.end_frame + 1),
     start_sec: +(s.start_frame / fps).toFixed(4), end_sec: +((s.end_frame + 1) / fps).toFixed(4),
@@ -842,10 +903,11 @@ function videoMeta(v, segs) {
 function setSaveStatus(s) {
   const b = $('#saveBadge');
   const sheet = Backend.mode === 'sheet';
-  b.className = 'badge ' + ({ saved: 'ok', local: 'ok', saving: 'warn', unsaved: 'warn', error: 'err', blocked: 'err' }[s] || '');
+  b.className = 'badge ' + ({ saved: 'ok', local: 'ok', saving: 'warn', unsaved: 'warn', error: 'err', blocked: 'err', noarm: 'err' }[s] || '');
   b.textContent = {
     saved: sheet ? 'saved to sheet ✓' : 'saved in browser ✓', local: 'browser only', saving: 'saving…', unsaved: 'unsaved',
     error: 'sheet save failed, retrying', blocked: 'not syncing (kept in browser)',
+    noarm: 'arms not in sheet: update Apps Script',
   }[s];
 }
 function scheduleSave() {
@@ -860,13 +922,15 @@ async function doSave() {
   if (!S.dirty || !S.video || S.syncBlocked) return;
   S.saving = true; S.dirty = false; setSaveStatus('saving');
   const v = S.video, segs = JSON.parse(JSON.stringify(S.segments));
+  // an old Apps Script drops the arm, so the browser copy must stay until the script is updated
+  const armLost = Backend.mode === 'sheet' && !Backend.armOk && segs.some(s => s.arm);
   let failed = false;
   try {
     const meta = videoMeta(v, segs);
     await Backend.save(v.id, meta, segRecords(segs, v.meta.fps));
     if (Backend.mode === 'sheet') {
       const pend = store.get('tl.pending.' + v.id, null);
-      if (pend && JSON.stringify(pend.segments) === JSON.stringify(segs)) store.del('tl.pending.' + v.id);
+      if (!armLost && pend && JSON.stringify(pend.segments) === JSON.stringify(segs)) store.del('tl.pending.' + v.id);
       S.sheetIndex[v.id] = Object.assign(S.sheetIndex[v.id] || {}, {
         n_segments: segs.length, labeled_pct: Math.round(1000 * meta.labeled_frames / meta.n_frames) / 10,
       });
@@ -880,7 +944,7 @@ async function doSave() {
   }
   if (failed) { setSaveStatus('error'); clearTimeout(S.saveTimer); S.saveTimer = setTimeout(doSave, 5000); return; }
   if (S.saveAgain || S.dirty) { S.saveAgain = false; S.dirty = true; doSave(); return; }
-  setSaveStatus('saved');
+  setSaveStatus(armLost ? 'noarm' : 'saved');
 }
 async function flushSave() {
   clearTimeout(S.saveTimer);
@@ -1006,6 +1070,13 @@ function drawTimeline() {
   }
   ctx.restore();
 
+  // arm rows: tint the current arm, separate the rows
+  for (const r of S.layout.rows) {
+    const y = laneTop + r.start * (TL.LANE + TL.LGAP);
+    if (r.arm && r.arm === S.pick.arm) { ctx.fillStyle = 'rgba(76,159,254,.10)'; ctx.fillRect(0, y - 1, W, r.n * (TL.LANE + TL.LGAP) - 1); }
+    ctx.fillStyle = '#2a2f3a'; ctx.fillRect(0, y - 2, W, 1);
+  }
+
   // segment lanes
   ctx.textBaseline = 'middle'; ctx.font = '11px system-ui, sans-serif';
   for (const s of S.segments) {
@@ -1125,6 +1196,13 @@ function updateSidePanels() {
 function renderPicker() {
   document.body.classList.toggle('editing', !!S.editId);
   $('#modeTitle').textContent = S.editId ? `Editing segment #${segIndex(S.editId) + 1}` : 'New segment';
+  const arms = S.pick.arm && !S.vocab.arm.includes(S.pick.arm) ? [...S.vocab.arm, S.pick.arm] : S.vocab.arm;
+  const armHtml = '<option value="">none</option>' + arms.map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('')
+    + '<option value="+add" class="add">+ add…</option>';
+  const armSel = $('#armSelect');
+  if (S.armHtml !== armHtml) { armSel.innerHTML = armHtml; S.armHtml = armHtml; } // don't rebuild while it is open
+  if (document.activeElement !== armSel) armSel.value = S.pick.arm;
+  renderRowLabels();
   COLS.forEach((cat, c) => {
     const col = $('#col-' + cat);
     col.classList.toggle('active', S.col === c);
@@ -1146,10 +1224,10 @@ function renderList() {
   const q = $('#filter').value.trim().toLowerCase();
   const html = [];
   sortedSegs().forEach((s, i) => {
-    if (q && !`${s.tool} ${s.action} ${s.target} ${s.note || ''}`.toLowerCase().includes(q)) return;
+    if (q && !`${armText(s)}${s.tool} ${s.action} ${s.target} ${s.note || ''}`.toLowerCase().includes(q)) return;
     const n = s.end_frame - s.start_frame + 1;
     html.push(`<li data-id="${s.id}" class="${s.id === S.editId ? 'sel' : ''}" style="--c:${toolColor(s.tool)}">
-      <div class="trip"><span class="idx">#${i + 1}</span>${esc(s.tool)} · ${esc(s.action)} · ${esc(s.target)}</div>
+      <div class="trip"><span class="idx">#${i + 1}</span>${s.arm ? `<span class="arm" title="Arm ${esc(s.arm)}">${esc(s.arm)}</span>` : ''}${esc(s.tool)} · ${esc(s.action)} · ${esc(s.target)}</div>
       <div class="rng mono">${fTime(s.start_frame)} – ${fEnd(s.end_frame)} · f${s.start_frame}–${s.end_frame} · ${(n / S.fps).toFixed(1)}s</div>
       ${s.note ? `<div class="nt">${esc(s.note)}</div>` : ''}
       <button class="del" data-del="${s.id}" title="Delete">✕</button></li>`);
@@ -1222,12 +1300,16 @@ function bindUI() {
   $('#zoomFit').onclick = fitView;
   $('#zoomSel').onclick = () => showRange(S.draft.start, S.draft.end);
 
+  $('#armSelect').addEventListener('change', e => {
+    const v = e.target.value; e.target.blur();
+    if (v === '+add') addArm(); else setArm(v);
+  });
   $('#picker').addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.add) {
       const cat = b.dataset.add, val = prompt(`New ${cat} name:`);
       if (!val || !val.trim()) return;
-      try { S.vocab = await Backend.addVocab(cat, val.trim()); renderPicker(); toast(`Added ${cat}: ${val.trim()}`); }
+      try { setVocab(await Backend.addVocab(cat, val.trim())); renderPicker(); toast(`Added ${cat}: ${val.trim()}`); }
       catch (err) { toast('Could not add: ' + err.message); }
       return;
     }
@@ -1321,6 +1403,7 @@ function onKey(e) {
       break;
     case 'Enter': commit(); break;
     case 'Escape': if (S.editId) finishEdit(); else { resetPick(); renderPicker(); } break;
+    case 'a': case 'A': cycleArm(); break;
     case 'r': case 'R': repeatLast(); break;
     case 'l': case 'L': toggleLoop(); break;
     case 'n': case 'N': nextGap(); break;

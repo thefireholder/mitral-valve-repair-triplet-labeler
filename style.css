@@ -70,6 +70,7 @@ aside { background: var(--panel); min-height: 0; overflow: auto; }
 #segList li.sel { border-color: var(--edit); background: #2a2516; border-left-color: var(--c, #666); }
 #segList .trip { font-weight: 600; }
 #segList .trip .idx { color: var(--muted); font-weight: 400; margin-right: 4px; }
+#segList .trip .arm { background: #2b3a52; color: #a9cdff; border-radius: 4px; padding: 0 5px; margin-right: 5px; font-size: 11px; }
 #segList .rng { font-size: 11.5px; color: var(--muted); }
 #segList .nt { font-size: 11.5px; color: #c9b98a; }
 #segList .del {
@@ -108,6 +109,9 @@ button.out { color: var(--out); font-weight: 700; }
 .out-c { color: var(--out); }
 
 /* picker */
+#armCtl { color: var(--muted); font-size: 12px; white-space: nowrap; }
+#armSelect { padding: 2px 4px; margin-left: 2px; max-width: 90px; font-weight: 700; }
+#labelPanel #modeTitle { margin-right: auto; }
 #picker { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-bottom: 8px !important; }
 .pcol { border: 1px solid var(--line); border-radius: 8px; padding: 4px; min-width: 0; }
 .pcol.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
@@ -151,7 +155,11 @@ body.editing .pcol.active h4 { color: var(--edit); }
 #tlBar { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
 #tlBar button { padding: 1px 8px; }
 #overview { display: block; width: 100%; height: 14px; cursor: pointer; border-radius: 3px; margin-bottom: 4px; }
-#tl { display: block; width: 100%; height: 150px; cursor: crosshair; border-radius: 4px; }
+#tlBody { display: flex; }
+#tlRows { flex: none; width: 58px; font-size: 11px; color: var(--muted); }
+#tlRows div { line-height: 18px; padding: 0 6px 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#tlRows .on { color: var(--accent); font-weight: 700; }
+#tl { display: block; flex: 1 1 0; min-width: 0; height: 150px; cursor: crosshair; border-radius: 4px; }
 
 /* modal / toast */
 .modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: grid; place-items: center; z-index: 10; }
