@@ -65,6 +65,7 @@ aside { background: var(--panel); min-height: 0; overflow: auto; }
   position: relative; padding: 6px 28px 6px 10px; margin: 2px 0; border-radius: 6px; cursor: pointer;
   border: 1px solid transparent; border-left: 4px solid var(--c, #666);
 }
+#segList { user-select: none; -webkit-user-select: none; }
 #segList li:hover { background: var(--panel2); }
 #segList li.cur { background: #1c2533; }
 #segList li.sel { border-color: var(--edit); background: #2a2516; border-left-color: var(--c, #666); }
@@ -93,6 +94,14 @@ aside { background: var(--panel); min-height: 0; overflow: auto; }
 #hud span { background: rgba(0,0,0,.6); padding: 2px 7px; border-radius: 4px; }
 #hud .seg-on { background: rgba(76,159,254,.85); }
 #hud .busy { background: rgba(245,185,66,.85); color: #000; }
+/* triplets on the image: one fixed line per arm */
+#captions { position: absolute; left: 8px; top: 38px; width: 300px; max-width: calc(100% - 16px); pointer-events: none; }
+.cap { display: flex; align-items: center; gap: 7px; height: 24px; margin-bottom: 3px; padding-right: 7px; border-radius: 4px; border-left: 4px solid var(--c); font-size: 13px; opacity: .45; }
+.cap.on { background: rgba(0,0,0,.65); opacity: 1; }
+.cap b { flex: none; min-width: 20px; padding: 0 4px; line-height: 18px; margin-left: 3px; text-align: center; border-radius: 4px; background: rgba(0,0,0,.6); }
+.cap.on b { background: #2b3a52; color: #a9cdff; }
+.cap span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cap i { flex: none; font-style: normal; font-weight: 700; color: var(--edit); }
 #transport {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 10px; background: var(--panel);
   border-top: 1px solid var(--line);
@@ -133,6 +142,7 @@ button.out { color: var(--out); font-weight: 700; }
 .row .grow { flex: 1; }
 body.editing .new-only { display: none; }
 body:not(.editing) .edit-only { display: none; }
+body.multi #note { display: none; }
 body.editing #modeTitle { color: var(--edit); }
 body.editing .pcol.active { border-color: var(--edit); box-shadow: 0 0 0 1px var(--edit) inset; }
 body.editing .pcol.active h4 { color: var(--edit); }

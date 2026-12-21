@@ -6,7 +6,7 @@
 <title>Triplet Labeler</title>
 <link rel="icon" href="data:,">
 <!-- raise every ?v= number when publishing a change, so browsers do not mix old and new files -->
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <header id="top">
@@ -37,6 +37,7 @@
         <video id="video" preload="auto" muted playsinline></video>
         <canvas id="overlay"></canvas>
         <div id="hud"></div>
+        <div id="captions"></div>
       </div>
     </div>
     <div id="transport">
@@ -49,9 +50,11 @@
       <span class="lbl">speed</span><button id="speedDown" title="Slower (-)">−</button><span id="speedText" class="mono val"></span><button id="speedUp" title="Faster (=)">+</button>
       <button id="loopBtn" title="Loop playback inside IN–OUT (L)">⟲ loop</button>
       <button id="muteBtn" title="Mute / unmute (M)">🔇</button>
+      <button id="capBtn" title="Show / hide the triplets on the image (T)">Triplets (T)</button>
       <span class="sep"></span>
       <button id="inBtn" class="in" title="Set IN at playhead (I)">IN</button>
       <button id="outBtn" class="out" title="Set OUT at playhead (O)">OUT</button>
+      <button id="selBtn" title="Select the segment at the playhead; press again for the next one (S)">Select (S)</button>
       <span id="draftText" class="mono"></span>
     </div>
   </section>
@@ -101,7 +104,7 @@
     <button id="zoomSel" title="Zoom to IN–OUT (Z)">Zoom to IN–OUT</button>
     <span id="zoomText" class="muted mono"></span>
     <div class="spacer"></div>
-    <span class="muted small">drag <span class="in-c">IN</span>/<span class="out-c">OUT</span> bars · click to scrub · click a segment to edit · scroll to pan · Ctrl/⌘+scroll or pinch to zoom</span>
+    <span class="muted small">drag <span class="in-c">IN</span>/<span class="out-c">OUT</span> bars · click to scrub · click a segment to edit · Shift+click to select several · scroll to pan · Ctrl/⌘+scroll or pinch to zoom</span>
   </div>
   <canvas id="overview"></canvas>
   <div id="tlBody"><div id="tlRows"></div><canvas id="tl"></canvas></div>
@@ -117,7 +120,9 @@
         <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>move by step (default 5 s)</td></tr>
         <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>smaller / bigger step</td></tr>
         <tr><td><kbd>,</kbd> <kbd>.</kbd> or <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd></td><td>one frame back / forward</td></tr>
-        <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>previous / next segment boundary</td></tr>
+        <tr><td><kbd>T</kbd></td><td>show / hide the triplets on the image</td></tr>
+        <tr><td>scroll on the image</td><td>step through frames</td></tr>
+        <tr><td><kbd>↑</kbd> <kbd>↓</kbd></td><td>previous / next segment start or end on the current arm</td></tr>
         <tr><td><kbd>-</kbd> <kbd>=</kbd></td><td>slower / faster playback</td></tr>
         <tr><td><kbd>L</kbd></td><td>loop inside IN–OUT</td></tr>
         <tr><td><kbd>G</kbd></td><td>go to a frame or time</td></tr>
@@ -130,10 +135,13 @@
         <tr><th colspan="2">Labeling</th></tr>
         <tr><td><kbd>I</kbd> / <kbd>O</kbd></td><td>set IN / OUT at the playhead</td></tr>
         <tr><td><kbd>Shift</kbd>+<kbd>I</kbd> / <kbd>O</kbd></td><td>jump to IN / OUT</td></tr>
+        <tr><td><kbd>S</kbd></td><td>select the segment at the playhead; press again to cycle through the arms</td></tr>
+        <tr><td><kbd>Shift</kbd>+click</td><td>select a range of segments; a pick then changes all of them</td></tr>
+        <tr><td><kbd>⌘/Ctrl</kbd>+click</td><td>add / remove one segment</td></tr>
         <tr><td><kbd>A</kbd></td><td>switch arm (A → B → C → … → none)</td></tr>
         <tr><td><kbd>1</kbd>…<kbd>9</kbd>, <kbd>0</kbd></td><td>pick an option in the active column (tool → action → target)</td></tr>
         <tr><td><kbd>Tab</kbd></td><td>switch column</td></tr>
-        <tr><td><kbd>Delete</kbd> / <kbd>⌫</kbd></td><td>delete the selected segment (with no segment selected, ⌫ clears the last pick)</td></tr>
+        <tr><td><kbd>Delete</kbd> / <kbd>⌫</kbd></td><td>delete the selected segment(s) (with no segment selected, ⌫ clears the last pick)</td></tr>
         <tr><td><kbd>Enter</kbd></td><td>save segment / finish editing</td></tr>
         <tr><td><kbd>R</kbd></td><td>fill in the previous triplet (keeps the arm)</td></tr>
         <tr><td><kbd>N</kbd></td><td>move IN/OUT to the next unlabeled gap of the current arm</td></tr>
@@ -182,7 +190,7 @@
   </div>
 </div>
 <div id="toast"></div>
-<script src="config.js?v=2"></script>
-<script src="app.js?v=2"></script>
+<script src="config.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

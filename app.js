@@ -29,20 +29,21 @@ const SPEEDS = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 8];
 const COLS = ['tool', 'action', 'target'];
 const DEFAULT_ARMS = ['A', 'B', 'C'];
 const TL = { RULER: 20, TH: 60, GAP: 6, LANE: 18, LGAP: 3 };
+const WHEEL_PX = 25; // scroll distance on the image per frame
 const MIN_FPP = 1 / 24; // max zoom: 24 px per frame
 const VIDEO_EXTS = ['.mp4', '.m4v', '.mov', '.mkv', '.webm', '.avi'];
 const DEFAULT_FPS = [30000, 1001];
 const CONFIG = window.TRIPLET_CONFIG || {}; // config.js: pre-filled sheet URL / secret
 
 const settings = Object.assign(
-  { stepIdx: 5, speedIdx: 4, conf: 0.25, opacity: 0.45, auto: true, labels: true, defLen: 5, hidden: [], muted: true },
+  { stepIdx: 5, speedIdx: 4, conf: 0.25, opacity: 0.45, auto: true, labels: true, defLen: 5, hidden: [], muted: true, captions: true },
   store.get('tl.settings', {}));
 const saveSettings = () => store.set('tl.settings', settings);
 
 const S = {
   vocab: { arm: [...DEFAULT_ARMS], tool: [], action: [], target: [] }, model: { status: 'loading', classes: {}, device: '' },
   videos: [], video: null, fps: 30, N: 1, frame: 0, playing: false, objectUrl: null,
-  draft: { start: 0, end: 0 }, editId: null, stash: null,
+  draft: { start: 0, end: 0 }, editId: null, stash: null, multi: new Set(), anchor: null, // multi: ids when 2+ segments are selected
   pick: { arm: '', tool: null, action: null, target: null }, col: 0, note: '',
   segments: [], layout: { lane: new Map(), rows: [], n: 2 }, undo: [], redo: [], last: store.get('tl.last', null), loop: false,
   seekTarget: 0, seekIssued: null, seekBusy: false, seekAt: 0,
@@ -432,7 +433,7 @@ async function openVideo(id) {
     id: s.id || newId(), arm: s.arm || '', start_frame: +s.start_frame, end_frame: +s.end_frame, tool: s.tool, action: s.action,
     target: s.target, note: s.note || '', created: s.created || nowIso(), updated: s.updated || nowIso(),
   }));
-  S.undo = []; S.redo = []; S.editId = null; S.stash = null;
+  S.undo = []; S.redo = []; S.editId = null; S.stash = null; S.multi = new Set(); S.anchor = null;
   S.segCache.clear(); S.segPending.clear(); S.segErr = null;
   const st = store.get('tl.state.' + id, null);
   const lastEnd = S.segments.reduce((m, s) => Math.max(m, s.end_frame), -1);
@@ -454,7 +455,7 @@ async function openVideo(id) {
 
 function persistVideoState() {
   if (S.video) store.set('tl.state.' + S.video.id, {
-    frame: S.frame, draft: S.editId && S.stash ? S.stash.draft : S.draft, arm: (S.editId && S.stash ? S.stash.pick : S.pick).arm,
+    frame: S.frame, draft: S.editId && S.stash ? S.stash.draft : S.draft, arm: (S.stash ? S.stash.pick : S.pick).arm,
   });
 }
 
@@ -645,8 +646,8 @@ function choose(c, val) {
   const cat = COLS[c];
   S.pick[cat] = val;
   // Picking never saves: the segment is saved only with "Save segment" / Enter.
-  if (S.editId) {
-    updateEditing({ [cat]: val });
+  if (S.editId || S.multi.size) {
+    if (S.editId) updateEditing({ [cat]: val }); else updateMulti({ [cat]: val });
     S.col = Math.min(c + 1, 2);
   } else {
     const m = firstMissing();
@@ -657,7 +658,7 @@ function choose(c, val) {
 }
 function setArm(arm) {
   S.pick.arm = arm;
-  if (S.editId) updateEditing({ arm });
+  if (S.editId) updateEditing({ arm }); else if (S.multi.size) updateMulti({ arm });
   renderPicker(); requestRender();
 }
 function cycleArm() {
@@ -666,14 +667,14 @@ function cycleArm() {
   toast(S.pick.arm ? 'Arm ' + S.pick.arm : 'No arm', 900);
 }
 async function addArm() {
-  const editId = S.editId;
+  const editId = S.editId, multi = S.multi;
   let val = (prompt('New arm ID (for example D):') || '').trim();
   if (val.length === 1) val = val.toUpperCase();
   if (val) {
     const known = S.vocab.arm.find(a => a.toLowerCase() === val.toLowerCase());
     try {
       if (known) val = known; else setVocab(await Backend.addVocab('arm', val));
-      if (S.editId === editId) setArm(val);
+      if (S.editId === editId && S.multi === multi) setArm(val);
     } catch (err) {
       toast(Backend.armOk ? 'Could not add: ' + err.message : 'Update the Apps Script before adding arms (see README)', 5000);
     }
@@ -696,7 +697,7 @@ function backspacePick() {
 }
 
 function commit() {
-  if (S.editId) { finishEdit(); return; }
+  if (S.editId || S.multi.size) { finishEdit(); return; }
   const { arm, tool, action, target } = S.pick;
   if (!tool || !action || !target) { S.col = Math.max(0, firstMissing()); renderPicker(); toast('Pick tool, action and target first'); return; }
   let { start, end } = S.draft; if (end < start) [start, end] = [end, start];
@@ -719,25 +720,43 @@ function commit() {
 }
 function repeatLast() {
   if (!S.last) { toast('No previous triplet yet'); return; }
+  if (S.multi.size) { updateMulti({ ...S.last }); renderPicker(); return; }
   if (S.editId) { updateEditing({ ...S.last }); Object.assign(S.pick, S.last); renderPicker(); return; }
   Object.assign(S.pick, S.last); S.col = 2; renderPicker();
   toast('Filled with the last triplet. Press Save segment / Enter to save');
 }
 
-function editSegment(id) {
+/** Select the segment under the playhead; repeat to cycle through the arm rows, top to bottom. */
+function selectAtPlayhead() {
+  if (S.playing) pause();
+  const lane = s => S.layout.lane.get(s.id) || 0;
+  const here = S.segments.filter(s => S.frame >= s.start_frame && S.frame <= s.end_frame).sort((a, b) => lane(a) - lane(b));
+  if (!here.length) { toast('No segment at the playhead', 1200); return; }
+  const cur = here.findIndex(s => s.id === S.editId);
+  // start with the arm being worked on, then go around
+  const i = cur >= 0 ? (cur + 1) % here.length : Math.max(0, here.findIndex(s => s.arm === S.pick.arm));
+  if (here[i].id !== S.editId) editSegment(here[i].id, { seek: false });
+  reveal(S.frame);
+  toast(`${armText(here[i])}${here[i].tool} · ${here[i].action} · ${here[i].target}  (${i + 1} of ${here.length} here)`, 1500);
+}
+function editSegment(id, opt = {}) {
   const s = segById(id); if (!s) return;
+  exitMulti();
+  S.anchor = id;
   if (!S.editId) S.stash = { draft: { ...S.draft }, pick: { ...S.pick }, note: S.note, col: S.col };
   S.editId = id;
   S.draft = { start: s.start_frame, end: s.end_frame };
   S.pick = { arm: s.arm || '', tool: s.tool, action: s.action, target: s.target };
   S.note = s.note || ''; $('#note').value = S.note; S.col = 0;
   if (S.playing) pause();
-  seekFrame(s.start_frame, { reveal: false });
-  showRange(s.start_frame, s.end_frame);
+  if (opt.seek !== false) seekFrame(s.start_frame, { reveal: false });
+  // never change the zoom here; scroll only if the segment is completely out of view (e.g. picked from the list)
+  if (frameToX(s.end_frame + 1) < 0 || frameToX(s.start_frame) > tlWidth()) reveal(s.start_frame);
   renderAll();
   const li = $(`#segList li[data-id="${id}"]`); if (li) li.scrollIntoView({ block: 'nearest' });
 }
 function finishEdit() {
+  if (S.multi.size) { exitMulti(); renderAll(); return; }
   if (!S.editId) return;
   const s = segById(S.editId);
   if (s && S.note.trim() !== (s.note || '')) updateEditing({ note: S.note.trim() });
@@ -748,6 +767,57 @@ function finishEdit() {
 function finishEditRestore() {
   const st = S.stash; S.stash = null;
   if (st) { S.draft = st.draft; S.pick = st.pick; S.note = st.note; S.col = st.col; $('#note').value = S.note; }
+}
+/* several selected segments: the picker shows the values they share, and a pick changes all of them */
+function selectAlso(id, rangeIds) {
+  const sel = new Set(S.multi.size ? S.multi : S.editId ? [S.editId] : []);
+  if (sel.has(id)) sel.delete(id);
+  else {
+    const a = rangeIds && sel.has(S.anchor) ? rangeIds.indexOf(S.anchor) : -1, b = rangeIds ? rangeIds.indexOf(id) : -1;
+    if (a >= 0 && b >= 0) for (const x of rangeIds.slice(Math.min(a, b), Math.max(a, b) + 1)) sel.add(x);
+    sel.add(id);
+  }
+  setSelection(sel);
+  S.anchor = id;
+}
+function setSelection(sel) {
+  if (sel.size < 2) {
+    finishEdit();
+    if (sel.size) editSegment([...sel][0], { seek: false });
+    return;
+  }
+  if (S.editId) finishEdit();
+  if (!S.multi.size) S.stash = { pick: { ...S.pick }, note: S.note, col: S.col };
+  S.multi = sel;
+  syncMultiPick(); renderAll();
+}
+function exitMulti() {
+  if (!S.multi.size) return;
+  const st = S.stash; S.stash = null; S.multi = new Set();
+  S.pick = st.pick; S.note = st.note; S.col = st.col; $('#note').value = S.note;
+}
+const multiSegs = () => S.segments.filter(s => S.multi.has(s.id));
+function syncMultiPick() { // null = the selected segments differ
+  const segs = multiSegs();
+  for (const k of ['arm', ...COLS]) S.pick[k] = segs.every(s => s[k] === segs[0][k]) ? segs[0][k] : null;
+}
+function updateMulti(patch) {
+  const segs = multiSegs().filter(s => Object.keys(patch).some(k => s[k] !== patch[k]));
+  if (segs.length) {
+    pushUndo();
+    for (const s of segs) Object.assign(s, patch, { updated: nowIso() });
+    toast(`Changed ${segs.length} segment${segs.length > 1 ? 's' : ''} (⌘/Ctrl+Z to undo)`);
+  }
+  syncMultiPick();
+  if (segs.length) segmentsChanged();
+}
+function deleteSelected() {
+  if (!S.multi.size) { if (S.editId) deleteSegment(S.editId); return; }
+  const ids = S.multi;
+  pushUndo(); exitMulti();
+  S.segments = S.segments.filter(s => !ids.has(s.id));
+  segmentsChanged(); renderAll();
+  toast(`Deleted ${ids.size} segments (⌘/Ctrl+Z to undo)`);
 }
 function updateEditing(patch) {
   const s = segById(S.editId); if (!s) return;
@@ -761,6 +831,7 @@ function deleteSegment(id) {
   pushUndo();
   S.segments = S.segments.filter(x => x.id !== id);
   if (S.editId === id) { S.editId = null; finishEditRestore(); }
+  if (S.multi.has(id)) setSelection(new Set([...S.multi].filter(x => x !== id)));
   segmentsChanged(); renderAll();
   toast(`Deleted ${armText(s)}${s.tool} · ${s.action} · ${s.target} (⌘/Ctrl+Z to undo)`);
 }
@@ -782,7 +853,7 @@ function afterDraftChange() {
   requestRender();
 }
 function nextGap() {
-  if (S.editId) finishEdit();
+  finishEdit();
   const arm = S.pick.arm, who = arm ? ` for arm ${arm}` : '';
   const iv = armSegs(arm).map(s => [s.start_frame, s.end_frame]).sort((a, b) => a[0] - b[0]);
   const covered = f => iv.find(([a, b]) => f >= a && f <= b);
@@ -799,11 +870,15 @@ function nextGap() {
   seekFrame(f);
   toast(`Unlabeled gap${who} ${fTime(f)} – ${fEnd(gapEnd)} (${gapEnd - f + 1} frames)`);
 }
+/** Move the playhead to the previous / next segment start or end (last frame) in the current arm's row. */
 function jumpBoundary(dir) {
-  const b = new Set([0, S.N - 1, S.draft.start, S.draft.end + 1]);
-  for (const s of S.segments) { b.add(s.start_frame); b.add(s.end_frame + 1); }
-  const arr = [...b].filter(x => x >= 0 && x < S.N).sort((a, c) => a - c);
-  const t = dir > 0 ? arr.find(x => x > S.frame) : [...arr].reverse().find(x => x < S.frame);
+  const arm = S.pick.arm ?? S.stash.pick.arm; // null: several arms selected
+  const segs = S.segments.filter(s => s.arm === arm);
+  const stops = new Set(segs.map(s => s.start_frame));
+  // back-to-back segments share one stop: the start of the second one
+  for (const s of segs) if (!stops.has(s.end_frame + 1)) stops.add(s.end_frame);
+  const arr = [...stops].sort((a, b) => a - b);
+  const t = dir > 0 ? arr.find(f => f > S.frame) : arr.reverse().find(f => f < S.frame);
   if (t != null) seekFrame(t);
 }
 function goToPrompt() {
@@ -828,6 +903,10 @@ function redo() {
   S.undo.push(JSON.stringify(S.segments)); S.segments = JSON.parse(S.redo.pop()); afterHistory(); toast('Redo');
 }
 function afterHistory() {
+  if (S.multi.size) {
+    const left = new Set(multiSegs().map(s => s.id));
+    if (left.size === S.multi.size) syncMultiPick(); else setSelection(left);
+  }
   if (S.editId) {
     const s = segById(S.editId);
     if (!s) { S.editId = null; finishEditRestore(); }
@@ -1010,7 +1089,6 @@ function render() {
   drawTimeline(); drawOverviewBar(); updateTransport(); updateSidePanels();
 }
 function renderAll() {
-  document.body.classList.toggle('editing', !!S.editId);
   renderList(); renderPicker(); S.panelKey = ''; requestRender();
 }
 
@@ -1083,7 +1161,7 @@ function drawTimeline() {
     const xa = frameToX(s.start_frame), xb = frameToX(s.end_frame + 1);
     if (xb < 0 || xa > W) continue;
     const lane = S.layout.lane.get(s.id) || 0, y = laneTop + lane * (TL.LANE + TL.LGAP);
-    const w = Math.max(2, xb - xa), sel = s.id === S.editId;
+    const w = Math.max(2, xb - xa), sel = s.id === S.editId || S.multi.has(s.id);
     ctx.fillStyle = toolColor(s.tool); ctx.globalAlpha = sel ? 1 : 0.85;
     ctx.fillRect(xa, y, w, TL.LANE); ctx.globalAlpha = 1;
     if (sel) { ctx.lineWidth = 2; ctx.strokeStyle = '#f5b942'; ctx.strokeRect(xa + 1, y + 1, w - 2, TL.LANE - 2); }
@@ -1141,7 +1219,27 @@ function drawOverviewBar() {
   ctx.fillStyle = '#fff'; ctx.fillRect(Math.round(S.frame * k), 0, 1.5, H);
 }
 
+/** Triplets on the image. Every arm keeps its own line, even when idle, so the lines never move during playback. */
+function updateCaptions() {
+  let h = '';
+  if (settings.captions) for (const r of S.layout.rows) {
+    const segs = S.segments.filter(s => s.arm === r.arm);
+    if (!r.arm && !segs.length) continue; // the no-arm line is last, so leaving it out shifts nothing
+    const now = segs.filter(s => S.frame >= s.start_frame && S.frame <= s.end_frame), s = now[0];
+    h += `<div class="cap ${s ? 'on' : ''}" style="--c:${s ? toolColor(s.tool) : 'transparent'}"><b>${esc(r.arm) || '–'}</b>`
+      + `<span>${s ? `${esc(s.tool)} · ${esc(s.action)} · ${esc(s.target)}` : ''}</span>`
+      + `${now.length > 1 ? `<i>+${now.length - 1}</i>` : ''}</div>`;
+  }
+  if (h !== S.capHtml) { $('#captions').innerHTML = h; S.capHtml = h; }
+}
+function toggleCaptions() {
+  settings.captions = !settings.captions; saveSettings();
+  toast(settings.captions ? 'Triplets on image: on' : 'Triplets on image: off', 900); requestRender();
+}
+
 function updateTransport() {
+  updateCaptions();
+  $('#capBtn').classList.toggle('on', settings.captions);
   $('#frameText').textContent = `f ${S.frame} / ${S.N - 1}   ${fTime(S.frame)} / ${fmtTime(S.N / S.fps)}`;
   $('#stepText').textContent = STEPS[settings.stepIdx].l;
   $('#speedText').textContent = SPEEDS[settings.speedIdx] + '×';
@@ -1156,6 +1254,7 @@ function updateTransport() {
   if (S.segShow) hud.push('<span class="seg-on">SEG</span>');
   if (S.segPending.has(S.frame)) hud.push('<span class="busy">segmenting…</span>');
   if (S.editId) hud.push('<span class="busy">editing</span>');
+  if (S.multi.size) hud.push(`<span class="busy">${S.multi.size} selected</span>`);
   if (S.loop) hud.push('<span>loop</span>');
   const h = hud.join('');
   if (h !== S.hudHtml) { $('#hud').innerHTML = h; S.hudHtml = h; }
@@ -1194,14 +1293,17 @@ function updateSidePanels() {
 }
 
 function renderPicker() {
-  document.body.classList.toggle('editing', !!S.editId);
-  $('#modeTitle').textContent = S.editId ? `Editing segment #${segIndex(S.editId) + 1}` : 'New segment';
+  const nSel = S.multi.size;
+  document.body.classList.toggle('editing', !!S.editId || nSel > 0);
+  document.body.classList.toggle('multi', nSel > 0);
+  $('#deleteBtn').textContent = nSel ? `Delete ${nSel}` : 'Delete';
+  $('#modeTitle').textContent = nSel ? `${nSel} segments selected` : S.editId ? `Editing segment #${segIndex(S.editId) + 1}` : 'New segment';
   const arms = S.pick.arm && !S.vocab.arm.includes(S.pick.arm) ? [...S.vocab.arm, S.pick.arm] : S.vocab.arm;
   const armHtml = '<option value="">none</option>' + arms.map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('')
-    + '<option value="+add" class="add">+ add…</option>';
+    + '<option value="+add" class="add">+ add…</option>' + (S.pick.arm === null ? '<option value="+mixed" disabled>mixed</option>' : '');
   const armSel = $('#armSelect');
   if (S.armHtml !== armHtml) { armSel.innerHTML = armHtml; S.armHtml = armHtml; } // don't rebuild while it is open
-  if (document.activeElement !== armSel) armSel.value = S.pick.arm;
+  if (document.activeElement !== armSel) armSel.value = S.pick.arm ?? '+mixed';
   renderRowLabels();
   COLS.forEach((cat, c) => {
     const col = $('#col-' + cat);
@@ -1215,7 +1317,7 @@ function renderPicker() {
         <span class="k">${S.col === c ? k : ''}</span><span class="t">${esc(v)}</span>${sug}</button>`;
     }).join('') + `<button class="opt add" data-add="${cat}" title="Add a new ${cat}">+ add</button>`;
   });
-  $('#lastText').textContent = S.last ? `last: ${S.last.tool} · ${S.last.action} · ${S.last.target}` : '';
+  $('#lastText').textContent = nSel ? 'A pick changes all selected segments. A column with nothing highlighted has mixed values.' : S.last ? `last: ${S.last.tool} · ${S.last.action} · ${S.last.target}` : '';
 }
 const sortedSegs = () => [...S.segments].sort((a, b) => a.start_frame - b.start_frame || a.end_frame - b.end_frame);
 const segIndex = id => sortedSegs().findIndex(s => s.id === id);
@@ -1226,7 +1328,7 @@ function renderList() {
   sortedSegs().forEach((s, i) => {
     if (q && !`${armText(s)}${s.tool} ${s.action} ${s.target} ${s.note || ''}`.toLowerCase().includes(q)) return;
     const n = s.end_frame - s.start_frame + 1;
-    html.push(`<li data-id="${s.id}" class="${s.id === S.editId ? 'sel' : ''}" style="--c:${toolColor(s.tool)}">
+    html.push(`<li data-id="${s.id}" class="${s.id === S.editId || S.multi.has(s.id) ? 'sel' : ''}" style="--c:${toolColor(s.tool)}">
       <div class="trip"><span class="idx">#${i + 1}</span>${s.arm ? `<span class="arm" title="Arm ${esc(s.arm)}">${esc(s.arm)}</span>` : ''}${esc(s.tool)} · ${esc(s.action)} · ${esc(s.target)}</div>
       <div class="rng mono">${fTime(s.start_frame)} – ${fEnd(s.end_frame)} · f${s.start_frame}–${s.end_frame} · ${(n / S.fps).toFixed(1)}s</div>
       ${s.note ? `<div class="nt">${esc(s.note)}</div>` : ''}
@@ -1291,10 +1393,12 @@ function bindUI() {
   $('#muteBtn').onclick = toggleMute;
   $('#inBtn').onclick = setIn;
   $('#outBtn').onclick = setOut;
+  $('#selBtn').onclick = selectAtPlayhead;
+  $('#capBtn').onclick = toggleCaptions;
   $('#commitBtn').onclick = commit;
   $('#repeatBtn').onclick = repeatLast;
   $('#doneBtn').onclick = finishEdit;
-  $('#deleteBtn').onclick = () => S.editId && deleteSegment(S.editId);
+  $('#deleteBtn').onclick = deleteSelected;
   $('#zoomIn').onclick = () => zoomBy(0.5);
   $('#zoomOut').onclick = () => zoomBy(2);
   $('#zoomFit').onclick = fitView;
@@ -1321,7 +1425,10 @@ function bindUI() {
   $('#segList').addEventListener('click', e => {
     const del = e.target.closest('[data-del]');
     if (del) { e.stopPropagation(); deleteSegment(del.dataset.del); return; }
-    const li = e.target.closest('li'); if (li) editSegment(li.dataset.id);
+    const li = e.target.closest('li'); if (!li) return;
+    if (e.shiftKey) selectAlso(li.dataset.id, [...document.querySelectorAll('#segList li')].map(x => x.dataset.id));
+    else if (e.metaKey || e.ctrlKey) selectAlso(li.dataset.id);
+    else editSegment(li.dataset.id);
   });
   $('#filter').addEventListener('input', renderList);
 
@@ -1340,6 +1447,21 @@ function bindUI() {
   // drop focus from buttons / sliders after use so Space & arrows keep driving the labeler
   document.addEventListener('click', e => { const b = e.target.closest('button, input[type=checkbox]'); if (b) b.blur(); });
   for (const r of document.querySelectorAll('input[type=range]')) r.addEventListener('change', () => r.blur());
+
+  // scroll on the image = step through frames (down / right = forward)
+  let wheelPx = 0, wheelT = 0;
+  $('#stageWrap').addEventListener('wheel', e => {
+    e.preventDefault();
+    if (!S.video || e.ctrlKey || e.metaKey) return; // pinch
+    const px = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode ? 25 : 1);
+    if (e.timeStamp - wheelT > 250 || px * wheelPx < 0) wheelPx = 0;
+    wheelT = e.timeStamp; wheelPx += px;
+    const n = Math.trunc(wheelPx / WHEEL_PX);
+    if (!n) return;
+    wheelPx -= n * WHEEL_PX;
+    if (S.playing) pause();
+    stepBy(n);
+  }, { passive: false });
 
   window.addEventListener('keydown', onKey);
   new ResizeObserver(() => { resizeStage(); clampView(); requestRender(); }).observe($('#stageWrap'));
@@ -1397,15 +1519,17 @@ function onKey(e) {
     case 'Backspace': case 'Delete':
       // Delete (the Mac ⌫ key is "Backspace") removes the selected segment;
       // with no segment selected, Backspace clears the last triplet pick.
-      if (S.editId) deleteSegment(S.editId);
+      if (S.editId || S.multi.size) deleteSelected();
       else if (k === 'Delete' || e.shiftKey) toast('Click a segment first to delete it');
       else backspacePick();
       break;
     case 'Enter': commit(); break;
-    case 'Escape': if (S.editId) finishEdit(); else { resetPick(); renderPicker(); } break;
+    case 'Escape': if (S.editId || S.multi.size) finishEdit(); else { resetPick(); renderPicker(); } break;
     case 'a': case 'A': cycleArm(); break;
+    case 's': case 'S': if (!e.repeat) selectAtPlayhead(); break;
     case 'r': case 'R': repeatLast(); break;
     case 'l': case 'L': toggleLoop(); break;
+    case 't': case 'T': if (!e.repeat) toggleCaptions(); break;
     case 'n': case 'N': nextGap(); break;
     case 'g': case 'G': goToPrompt(); break;
     case 'm': case 'M': toggleMute(); break;
@@ -1435,6 +1559,10 @@ function bindTimeline() {
   tl.addEventListener('pointerdown', e => {
     if (e.button !== 0 || !S.video) return;
     const { x, y } = pos(e);
+    if ((e.shiftKey || e.metaKey || e.ctrlKey) && y >= laneTop()) {
+      const s = hitSeg(x, y);
+      if (s) { selectAlso(s.id, e.shiftKey ? sortedSegs().filter(o => o.arm === s.arm).map(o => o.id) : null); return; }
+    }
     let mode = barAt(x);
     if (!mode) {
       if (y >= laneTop()) { const s = hitSeg(x, y); if (s) { editSegment(s.id); return; } }

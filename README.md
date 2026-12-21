@@ -74,7 +74,16 @@ The workflow and shortcuts are the same as the local version (press **?** in the
 - The timeline has one row per arm, with segments that have no arm in the last row. To check labels, watch one arm in the
   video and follow its row. If segments of the same arm overlap in time, they stack inside that arm's row.
 - **N** jumps to the next unlabeled gap of the current arm.
+- **↑ / ↓** jump to the previous / next segment start or end on the current arm.
 - Pick tool → action → target with the number keys, then **Save segment** / **Enter**. IN/OUT then move to the next segment.
+- **S** (or the **Select** button) selects the segment at the playhead without moving the video. Press it again to cycle
+  through the other arms' segments at that moment. **Esc** deselects.
+- **Change several segments at once:** click one, then **Shift+click** another to select everything between them (on the
+  timeline, only within that arm's row). **⌘/Ctrl+click** adds or removes one. Then pick an arm, tool, action or target to
+  change all of them, or press **Delete**. **Esc** deselects, and **⌘Z** undoes the whole change.
+- **T** (or the **Triplets** button) shows / hides the triplets on the image. Each arm keeps its own line in timeline order,
+  dimmed while that arm is idle, so the lines never move. An orange **+1** means segments of that arm overlap at that moment.
+- Scroll on the image to step through frames.
 - Click a segment to edit it. **Delete** (⌫) removes it and **⌘Z** undoes.
 - **P** play/pause · **←/→** step · **[ / ]** step size · **, / .** one frame · **Space** YOLO overlay.
 
